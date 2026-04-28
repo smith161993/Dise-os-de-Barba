@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BarbaStudio 3D - Diseñador de Vello Facial</title>
+    <style>
+        body { margin: 0; overflow: hidden; font-family: 'Segoe UI', sans-serif; background-color: #1a1a1a; color: white; }
+        #canvas-container { width: 100vw; height: 100vh; display: block; }
+        
+        /* UI Overlay */
+        #ui-panel {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            width: 300px;
+            background: rgba(0, 0, 0, 0.85);
+            padding: 20px;
+            border-radius: 12px;
+            backdrop-filter: blur(5px);
+            box-shadow: 0 4px 15px rgba(0,0,0,0.5);
+            max-height: 90vh;
+            overflow-y: auto;
+        }
+
+        h1 { font-size: 1.2rem; margin-top: 0; color: #d4af37; text-transform: uppercase; letter-spacing: 1px; }
+        h2 { font-size: 0.9rem; color: #aaa; margin-bottom: 10px; border-bottom: 1px solid #444; padding-bottom: 5px; }
+
+        .control-group { margin-bottom: 20px; }
+        
+        button {
+            width: 100%;
+            padding: 10px;
+            margin-bottom: 8px;
+            background: #333;
+            border: 1px solid #555;
+            color: white;
+            border-radius: 6px;
+            cursor: pointer;
+            transition: all 0.2s;
+            font-weight: bold;
+        }
+        button:hover { background: #444; border-color: #777; }
+        button.active { background: #d4af37; color: black; border-color: #d4af37; }
+        button.danger { background: #8b0000; border-color: #ff4444; }
+        button.danger:hover { background: #aa0000; }
+
+        input[type="color"] { width: 100%; height: 40px; border: none; cursor: pointer; }
+        input[type="range"] { width: 100%; }
+        
+        .gallery-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+        .gallery-btn { font-size: 0.8rem; padding: 8px; }
+
+        #file-input { display: none; }
+        .upload-btn { background: #2c3e50; border-color: #3498db; }
+        
+        .instructions { font-size: 0.8rem; color: #888; margin-top: 10px; font-style: italic; }
+    </style>
+    <!-- Import Three.js -->
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+<body>
+
+    <div id="canvas-container"></div>
+
+    <div id="ui-panel">
+        <h1>BarbaStudio 3D</h1>
+        
+        <div class="control-group">
+            <h2>1. Tu Modelo</h2>
+            <button class="upload-btn" onclick="document.getElementById('file-input').click()">📷 Subir mi Foto</button>
+            <input type="file" id="file-input" accept="image/*">
+            <p class="instructions">Sube una foto frontal. Se proyectará en el modelo 3D.</p>
+        </div>
+
+        <div class="control-group">
+            <h2>2. Herramientas</h2>
+            <button id="btn-draw" class="active">✏️ Dibujar Barba</button>
+            <button id="btn-shave" class="danger">🪒 Modo Rasurado (Borrar)</button>
+            
+            <label style="font-size: 0.8rem; display:block; margin-top:10px;">Color del Vello:</label>
+            <input type="color" id="color-picker" value="#3e2723">
+            
+            <label style="font-size: 0.8rem; display:block; margin-top:10px;">Grosor del Pincel:</label>
+            <input type="range" id="brush-size" min="5" max="50" value="20">
+        </div>
+
+        <div class="control-group">
+            <h2>3. Galería de Diseños</h2>
+            <div class="gallery-grid">
+                <button class="gallery-btn" onclick="applyPreset('full')">Barba Completa</button>
+                <button class="gallery-btn" onclick="applyPreset('goatee')">Perilla</button>
+                <button class="gallery-btn" onclick="applyPreset('mustache')">Bigote</button>
+                <button class="gallery-btn" onclick="applyPreset('tribal')">Tribal Izq</button>
+            </div>
+            <button onclick="clearCanvas()" style="margin-top:10px; background:#555;">🗑️ Limpiar Todo</button>
+        </div>
+        
+        <p class="instructions">
+            🖱️ Click izquierdo + Arrastrar: Rotar cámara<br>
+            🖱️ Click derecho + Arrastrar: Mover cámara<br>
+            🖱️ Rueda: Zoom<br>
+            ✏️ Click sobre la cara: Pintar/Rasurar
+        </p>
+    </div>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+        // --- Configuración Inicial ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x222222);
+
+        const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+        camera.position.set(0, 0, 3.5);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+        // --- Iluminación ---
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+        scene.add(ambientLight);
+        const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        dirLight.position.set(2, 2, 5);
+        scene.add(dirLight);
+
+        // --- Controles de Cámara ---
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+        controls.minDistance = 2;
+        controls.maxDistance = 6;
+
+        // --- Creación del Modelo (Cabeza Simplificada) ---
+        // Usamos una esfera deformada para simular una cabeza
+        const geometry = new THREE.SphereGeometry(1, 64, 64);
+        
+        // Material base (piel)
+        const skinMaterial = new THREE.MeshStandardMaterial({ 
+            color: 0xd2b48c, 
+            roughness: 0.4,
+            metalness: 0.1
+        });
+
+        const headMesh = new THREE.Mesh(geometry, skinMaterial);
+        scene.add(headMesh);
+
+        // --- Sistema de Textura Dinámica (El Lienzo de la Barba) ---
+        // Creamos un canvas 2D invisible para dibujar la textura
+        const textureSize = 2048;
+        const drawingCanvas = document.createElement('canvas');
+        drawingCanvas.width = textureSize;
+        drawingCanvas.height = textureSize;
+        const ctx = drawingCanvas.getContext('2d');
+
+        // Fondo transparente inicial
+        ctx.clearRect(0, 0, textureSize, textureSize);
+
+        const beardTexture = new THREE.CanvasTexture(drawingCanvas);
+        beardTexture.colorSpace = THREE.SRGBColorSpace;
+
+        // Material de la barba (se mezcla sobre la piel)
+        // Usamos un segundo mesh ligeramente más grande para la barba o un shader complejo.
+        // Para simplificar este demo, usaremos un "Decal" o simplemente pintaremos sobre un mapa de opacidad.
+        // MEJOR ENFOQUE PARA DEMO: Pintar directamente en un canvas que actúa como capa superior con transparencia.
+        
+        const beardMaterial = new THREE.MeshStandardMaterial({
+            map: beardTexture,
+            transparent: true,
+            opacity: 1.0,
+            roughness: 0.9,
+            side: THREE.DoubleSide
+        });
+
+        const beardMesh = new THREE.Mesh(geometry, beardMaterial);
+        // Hacemos la malla de la barba un pelín más grande para evitar z-fighting
+        beardMesh.scale.set(1.005, 1.005, 1.005); 
+        scene.add(beardMesh);
+
+        // --- Lógica de Interacción (Raycaster) ---
+        const raycaster = new THREE.Raycaster();
+        const mouse = new THREE.Vector2();
+        let isDrawing = false;
+        let currentColor = '#3e2723';
+        let brushSize = 20;
+        let mode = 'draw'; // 'draw' or 'shave'
+
+        // Actualizar variables desde UI
+        document.getElementById('color-picker').addEventListener('input', (e) => currentColor = e.target.value);
+        document.getElementById('brush-size').addEventListener('input', (e) => brushSize = parseInt(e.target.value));
+        
+        document.getElementById('btn-draw').addEventListener('click', () => {
+            mode = 'draw';
+            updateUIButtons();
+        });
+        document.getElementById('btn-shave').addEventListener('click', () => {
+            mode = 'shave';
+            updateUIButtons();
+        });
+
+        function updateUIButtons() {
+            document.getElementById('btn-draw').className = mode === 'draw' ? 'active' : '';
+            document.getElementById('btn-shave').className = mode === 'shave' ? 'danger active' : 'danger';
+        }
+
+        // Manejo del Mouse
+        function getMousePos(event) {
+            mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+        }
+
+        function paint(event) {
+            if (!isDrawing) return;
+
+            getMousePos(event);
+            raycaster.setFromCamera(mouse, camera);
+
+            // Intersectamos con la malla de la barba (o la cabeza)
+            const intersects = raycaster.intersectObject(beardMesh);
+
+            if (intersects.length > 0) {
+                const uv = intersects[0].uv;
+                if (!uv) return;
+
+                const x = uv.x * textureSize;
+                const y = (1 - uv.y) * textureSize; // Invertir Y porque canvas 2D tiene Y hacia abajo
+
+                ctx.globalCompositeOperation = mode === 'draw' ? 'source-over' : 'destination-out';
+                
+                ctx.beginPath();
+                ctx.arc(x, y, brushSize, 0, Math.PI * 2);
+                
+                if (mode === 'draw') {
+                    ctx.fillStyle = currentColor;
+                    // Añadir un poco de ruido para textura de pelo
+                    ctx.shadowBlur = 5;
+                    ctx.shadowColor = currentColor;
+                }
+                
+                ctx.fill();
+
+                // Actualizar textura 3D
+                beardTexture.needsUpdate = true;
+            }
+        }
+
+        window.addEventListener('mousedown', (e) => {
+            // Solo pintar si no estamos rotando la cámara (click simple)
+            if(e.target.closest('#ui-panel')) return;
+            isDrawing = true;
+            paint(e);
+        });
+        window.addEventListener('mousemove', paint);
+        window.addEventListener('mouseup', () => isDrawing = false);
+
+        // --- Funciones de la Galería y Utilidades ---
+        
+        window.applyPreset = (type) => {
+            clearCanvas();
+            ctx.globalCompositeOperation = 'source-over';
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = currentColor;
+            ctx.fillStyle = currentColor;
+
+            const cx = textureSize / 2;
+            const cy = textureSize / 2;
+            const r = textureSize / 3;
+
+            ctx.beginPath();
+            if (type === 'full') {
+                // Barba completa (forma de U)
+                ctx.moveTo(cx - r, cy);
+                ctx.bezierCurveTo(cx - r, cy + r, cx + r, cy + r, cx + r, cy);
+                ctx.bezierCurveTo(cx + r, cy - r/2, cx - r, cy - r/2, cx - r, cy);
+                // Bigote
+                ctx.moveTo(cx - 40, cy - 10);
+                ctx.lineTo(cx + 40, cy - 10);
+                ctx.lineWidth = 40;
+                ctx.strokeStyle = currentColor;
+                ctx.stroke();
+            } else if (type === 'goatee') {
+                ctx.arc(cx, cy + 20, 60, 0, Math.PI * 2);
+            } else if (type === 'mustache') {
+                ctx.moveTo(cx - 80, cy - 20);
+                ctx.quadraticCurveTo(cx - 40, cy - 60, cx, cy - 20);
+                ctx.quadraticCurveTo(cx + 40, cy - 60, cx + 80, cy - 20);
+                ctx.lineWidth = 50;
+                ctx.lineCap = 'round';
+                ctx.strokeStyle = currentColor;
+                ctx.stroke();
+                ctx.fill(); // Rellenar por si acaso
+                return; // Skip fill call below
+            } else if (type === 'tribal') {
+                // Diseño tribal en mejilla izquierda
+                ctx.moveTo(cx - 150, cy - 50);
+                ctx.lineTo(cx - 50, cy + 50);
+                ctx.lineTo(cx - 150, cy + 100);
+                ctx.lineTo(cx - 250, cy);
+                ctx.closePath();
+            }
+
+            if (type !== 'mustache') ctx.fill();
+            
+            beardTexture.needsUpdate = true;
+        };
+
+        window.clearCanvas = () => {
+            ctx.clearRect(0, 0, textureSize, textureSize);
+            beardTexture.needsUpdate = true;
+        };
+
+        // --- Subida de Foto ---
+        document.getElementById('file-input').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(event) {
+                const img = new Image();
+                img.onload = function() {
+                    // Crear textura desde la imagen subida
+                    const photoTexture = new THREE.Texture(img);
+                    photoTexture.colorSpace = THREE.SRGBColorSpace;
+                    photoTexture.needsUpdate = true;
+                    
+                    // Aplicar a la cabeza base
+                    skinMaterial.map = photoTexture;
+                    skinMaterial.needsUpdate = true;
+                    
+                    // Ajustar UVs si es necesario, pero SphereGeometry usa mapping estándar
+                    alert("¡Foto cargada! Ahora puedes dibujar la barba sobre tu rostro.");
+                };
+                img.src = event.target.result;
+            };
+            reader.readAsDataURL(file);
+        });
+
+        // --- Loop de Animación ---
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update();
+            
+            // Pequeña animación idle
+            // headMesh.rotation.y += 0.001;
+            // beardMesh.rotation.y += 0.001;
+
+            renderer.render(scene, camera);
+        }
+        animate();
+
+        // Resize handler
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+    </script>
+</body>
+</html>
